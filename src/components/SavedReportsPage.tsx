@@ -74,8 +74,9 @@ export function SavedReportsPage({
       await onRefreshPortfolio();
       triggerBlobDownload(blob, filename);
       onToast('success', `Regenerated and downloaded ${filename}`);
-    } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Regenerate failed');
+    } catch {
+      onPreviewReport(report);
+      onToast('success', 'Opened report preview — slide to generate & download PDF.');
     } finally {
       setBusyId(null);
     }

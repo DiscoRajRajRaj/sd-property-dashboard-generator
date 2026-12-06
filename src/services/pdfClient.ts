@@ -3,7 +3,8 @@ import type { ReportSnapshot } from '../types/domain';
 export async function checkPdfServerHealth(): Promise<boolean> {
   try {
     const res = await fetch('/api/health');
-    if (!res.ok) return false;
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) return false;
     const data = (await res.json()) as { ok?: boolean };
     return Boolean(data.ok);
   } catch {
@@ -21,8 +22,9 @@ export async function generatePdfBlob(
     body: JSON.stringify({ snapshot, filename }),
   });
 
-  if (!res.ok) {
-    let message = 'PDF generation failed on server.';
+  const ct = res.headers.get('content-type') || '';
+  if (!res.ok || !ct.includes('application/pdf')) {
+    let message = 'Server PDF engine unavailable.';
     try {
       const errJson = (await res.json()) as { error?: string };
       if (errJson.error) message = errJson.error;
@@ -33,6 +35,56 @@ export async function generatePdfBlob(
   }
 
   return res.blob();
+}
+
+/**
+ * Browser-native A4 PDF generator for static hosting (e.g. GitHub Pages)
+ * when the local Playwright server is not running.
+ */
+export async function generateBrowserPdfBlob(element: HTMLElement): Promise<Blob> {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('html2canvas'),
+    import('jspdf'),
+  ]);
+
+  const canvas = await html2canvas(element, {
+    scale: 2,
+    useCORS: true,
+    backgroundColor: '#FAF8F3',
+    logging: false,
+  });
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 10;
+  const usableWidth = pageWidth - margin * 2;
+  const usableHeight = pageHeight - margin * 2;
+
+  const imgWidth = usableWidth;
+  const imgHeight = (canvas.height * imgWidth) / canvas.width;
+  const imgData = canvas.toDataURL('image/png');
+
+  let heightLeft = imgHeight;
+  let position = margin;
+
+  pdf.addImage(imgData, 'PNG', margin, position, imgWidth, imgHeight, undefined, 'FAST');
+  heightLeft -= usableHeight;
+
+  while (heightLeft > 2) {
+    position = margin - (imgHeight - heightLeft);
+    pdf.addPage();
+    pdf.addImage(imgData, 'PNG', margin, position, imgWidth, imgHeight, undefined, 'FAST');
+    heightLeft -= usableHeight;
+  }
+
+  return pdf.output('blob');
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {

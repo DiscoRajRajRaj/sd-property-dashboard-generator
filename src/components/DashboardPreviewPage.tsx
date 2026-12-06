@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ClipboardCopy, Printer, Server } from 'lucide-react';
 import { buildReportFilename, formatINR, MONTH_NAMES } from '../utils/financials';
-import { checkPdfServerHealth, generatePdfBlob, triggerBlobDownload } from '../services/pdfClient';
+import {
+  checkPdfServerHealth,
+  generateBrowserPdfBlob,
+  generatePdfBlob,
+  triggerBlobDownload,
+} from '../services/pdfClient';
 import type { Customer, MonthlyStatement, Property, ReportSnapshot } from '../types/domain';
 import { SlideToDownloadButton } from './SlideToDownloadButton';
 
@@ -45,6 +50,7 @@ export function DashboardPreviewPage({
   const [advisorName, setAdvisorName] = useState(
     () => localStorage.getItem(ADVISOR_STORAGE_KEY) || 'SD Consulting Advisory Desk'
   );
+  const sheetRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     void checkPdfServerHealth().then(setPdfOnline);
@@ -113,17 +119,30 @@ export function DashboardPreviewPage({
     };
     setExporting(true);
     try {
-      const blob = await generatePdfBlob(enrichedSnapshot, filename);
+      let blob: Blob;
+      if (pdfOnline) {
+        blob = await generatePdfBlob(enrichedSnapshot, filename);
+      } else if (sheetRef.current) {
+        blob = await generateBrowserPdfBlob(sheetRef.current);
+      } else {
+        throw new Error('Preview sheet not ready');
+      }
       await service.saveGeneratedReport(snapshot, blob);
       await onRefreshPortfolio();
       triggerBlobDownload(blob, filename);
       onToast('success', `Generated & saved official PDF: ${filename}`);
     } catch {
       try {
-        await service.saveGeneratedReport(snapshot, null);
-        await onRefreshPortfolio();
+        if (sheetRef.current) {
+          const fallbackBlob = await generateBrowserPdfBlob(sheetRef.current);
+          await service.saveGeneratedReport(snapshot, fallbackBlob);
+          await onRefreshPortfolio();
+          triggerBlobDownload(fallbackBlob, filename);
+          onToast('success', `Generated & saved official PDF: ${filename}`);
+          return;
+        }
       } catch {
-        // ignore if saving fails
+        // Fallback to print dialog if canvas capture fails
       }
       onToast('success', 'Opening A4 print dialog — choose "Save as PDF" to export.');
       window.print();
@@ -238,7 +257,7 @@ export function DashboardPreviewPage({
               }`}
             >
               <Server className="h-3 w-3" aria-hidden="true" />
-              {pdfOnline ? 'A4 PDF Engine Ready' : 'Print-to-PDF Ready'}
+              {pdfOnline ? 'Playwright A4 Engine' : 'Browser A4 PDF Ready'}
             </span>
 
             <button
@@ -298,7 +317,10 @@ export function DashboardPreviewPage({
           {loading ? 'Rendering official dashboard statement…' : 'Select a customer to preview.'}
         </div>
       ) : (
-        <article className="print-sheet sd-page-enter mx-auto max-w-[1040px] border-2 border-sd-forest bg-sd-ivory-soft p-6 shadow-[8px_8px_0px_rgba(23,63,53,0.12)] sm:p-8">
+        <article
+          ref={sheetRef}
+          className="print-sheet sd-page-enter mx-auto max-w-[1040px] border-2 border-sd-forest bg-sd-ivory-soft p-6 shadow-[8px_8px_0px_rgba(23,63,53,0.12)] sm:p-8"
+        >
           {/* Official Forest Green Architectural Letterhead (Minimal bronze micro-accent) */}
           <div className="print-break-inside-avoid mb-5 border-b-2 border-sd-forest bg-sd-forest px-6 py-5 text-sd-ivory">
             <div className="flex flex-wrap items-center justify-between gap-4">

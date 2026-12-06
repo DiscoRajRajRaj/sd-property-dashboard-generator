@@ -262,8 +262,9 @@ export function App() {
       const regeneratedBlob = await generatePdfBlob(report.snapshot_json, report.filename);
       triggerBlobDownload(regeneratedBlob, report.filename);
       showToast('success', `Generated & downloaded ${report.filename}`);
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Failed to download report PDF');
+    } catch {
+      handlePreviewReport(report);
+      showToast('success', 'Opened report preview — slide to download A4 PDF.');
     }
   }
 

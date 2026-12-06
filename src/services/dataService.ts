@@ -58,19 +58,21 @@ function syncToDiskAsync(state: LocalStoreState): void {
 async function loadDiskOrLocalStore(): Promise<{ state: LocalStoreState; diskBacked: boolean }> {
   try {
     const res = await fetch('/api/data');
-    if (res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
       const json = (await res.json()) as { exists?: boolean; data?: LocalStoreState | null };
       if (json.exists && json.data && Array.isArray(json.data.customers)) {
         localStorage.setItem(LOCAL_STORE_KEY, JSON.stringify(json.data));
         return { state: json.data, diskBacked: true };
       }
-      // First time: initialize disk file from localStorage or sample seed
       const local = loadLocalStore();
       syncToDiskAsync(local);
       return { state: local, diskBacked: true };
     }
+    // Static hosting (e.g., GitHub Pages) does not have /api/data
+    diskSyncEnabled = false;
   } catch {
-    // Server offline; use browser localStorage
+    diskSyncEnabled = false;
   }
   return { state: loadLocalStore(), diskBacked: false };
 }
@@ -1670,11 +1672,16 @@ export class DashboardDataService {
 
   async downloadSavedReportPdf(report: GeneratedReport): Promise<Blob | null> {
     if (this.mode === 'local-preview') {
-      try {
-        const res = await fetch(`/api/reports/file/${encodeURIComponent(report.filename)}`);
-        if (res.ok) return await res.blob();
-      } catch {
-        // Fallback to localStorage cache
+      if (diskSyncEnabled) {
+        try {
+          const res = await fetch(`/api/reports/file/${encodeURIComponent(report.filename)}`);
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/pdf')) {
+            return await res.blob();
+          }
+        } catch {
+          // Fallback to localStorage cache
+        }
       }
       if (!report.storage_path) return null;
       const map = loadLocalPdfMap();
